@@ -8,26 +8,65 @@ from pathlib import Path
 from . import state, paths, manifest, batches, queue, lock, lint, index, retire, evalk, hooks, agents_md, slug
 
 
-def init(wiki, docs=None, profile=None, lang='ko'):
+def init(wiki, docs=None, profile=None, lang='ko', include=None, exclude=None, batch_docs=None, batch_kb=None):
     wiki = Path(wiki).expanduser().resolve()
-    roots = [str(Path(p).expanduser().resolve()) for p in (docs or [])]
-    if len({Path(p).name for p in roots}) != len(roots):
-        raise ValueError('문서 폴더 이름은 서로 달라야 합니다')
+    existing = state.read(wiki / '.kwiki/config.json', {})
+    roots, opts = [], {}
+    for spec in docs or []:
+        name, sep, raw = str(spec).partition('=')
+        root = str(Path(raw if sep else name).expanduser().resolve())
+        name = name if sep else Path(root).name
+        if not name or '/' in name or ':' in name or name in ('.', '..'):
+            raise ValueError('문서 루트 이름 오류')
+        if root in opts or name in [o['name'] for o in opts.values()]:
+            raise ValueError('문서 폴더 이름은 서로 달라야 합니다')
+        roots.append(root)
+        opts[root] = dict(name=name, include=[], exclude=[])
+    if not docs:
+        roots = existing.get('docs', [])
+        opts = {r: dict(name=existing.get('docs_opts', {}).get(r, {}).get('name', Path(r).name),
+                        include=list(existing.get('docs_opts', {}).get(r, {}).get('include', [])),
+                        exclude=list(existing.get('docs_opts', {}).get(r, {}).get('exclude', []))) for r in roots}
+    for key, patterns in (('include', include), ('exclude', exclude)):
+        if patterns is not None:
+            for value in opts.values():
+                value[key] = []
+        for spec in patterns or []:
+            name, sep, pattern = spec.partition(':')
+            if not sep:
+                if len(roots) != 1:
+                    raise ValueError('여러 루트의 글롭에는 NAME:이 필요합니다')
+                pattern, name = name, opts[roots[0]]['name']
+            targets = [o for o in opts.values() if o['name'] == name]
+            if not targets or not pattern or Path(pattern).is_absolute() or '..' in Path(pattern).parts:
+                raise ValueError('문서 글롭 또는 루트 이름 오류')
+            targets[0][key].append(pattern)
+    for value in (batch_docs, batch_kb):
+        if value is not None and value <= 0:
+            raise ValueError('배치 크기는 양수여야 합니다')
     if any(Path(p) == wiki or Path(p) in wiki.parents or wiki in Path(p).parents for p in roots):
         raise ValueError('위키와 문서 폴더는 서로 포함할 수 없습니다')
     for folder in ('batches', 'normalized', 'staging'):
         (wiki / '.kwiki' / folder).mkdir(parents=True, exist_ok=True)
     with state.mutex(wiki):
         cfgpath = wiki / '.kwiki/config.json'
-        if cfgpath.exists() and profile is None:
-            return wiki
+        if cfgpath.exists():
+            if docs is not None or include is not None or exclude is not None or batch_docs is not None or batch_kb is not None:
+                cfg = state.read(cfgpath)
+                cfg.update(docs=roots, docs_opts=opts)
+                if batch_docs is not None: cfg['batch_docs'] = batch_docs
+                if batch_kb is not None: cfg['batch_kb'] = batch_kb
+                state.write(cfgpath, cfg)
+                (wiki / '.kwiki/scan_cursor.json').unlink(missing_ok=True)
+            if profile is None:
+                return wiki
         updating = cfgpath.exists()
         profile = profile or 'generic'
         fallback = '---\n' + '\n'.join(k + ': ' + ('[' + ', '.join(v) + ']' if isinstance(v, list) else v) for k, v in dict(paths.DEFAULT_PROFILE, name=profile).items()) + '\n---\n자료의 사실과 날짜를 구분하세요.\n'
         p = Path(profile).expanduser()
         if p.is_file():
             text = p.read_text(encoding='utf-8')
-        elif profile in ('generic', 'deal', 'course', 'research'):
+        elif profile in ('generic', 'deal', 'course', 'research', 'agent-memory'):
             text = paths.resource('profiles', profile + '.md', fallback)
         else:
             raise ValueError('알 수 없는 프로필')
@@ -61,7 +100,7 @@ def init(wiki, docs=None, profile=None, lang='ko'):
             if not (wiki / '.kwiki' / name).exists():
                 state.atomic(wiki / '.kwiki' / name, '')
         state.append(wiki / '.kwiki/log.jsonl', {'ts': time.time(), 'command': 'init'})
-        state.write(cfgpath, dict(version=1, profile=prof['name'], docs=roots, lang=lang, max_file_kb=100, batch_docs=8, batch_kb=200, lock_ttl_min=30, transcripts=False, auto_sync=False))
+        state.write(cfgpath, dict(version=1, profile=prof['name'], docs=roots, docs_opts=opts, redact=True, lang=lang, max_file_kb=100, batch_docs=batch_docs or 8, batch_kb=batch_kb or 200, lock_ttl_min=30, transcripts=False, auto_sync=False))
     return wiki
 
 
@@ -136,7 +175,7 @@ def parser():
         s = sub.add_parser(name)
         s.add_argument('--wiki', default=argparse.SUPPRESS)
         return s
-    s = command('init'); s.add_argument('target'); s.add_argument('--docs', action='append'); s.add_argument('--profile'); s.add_argument('--lang', choices=['ko', 'en'], default='ko')
+    s = command('init'); s.add_argument('target'); s.add_argument('--docs', action='append'); s.add_argument('--include', action='append'); s.add_argument('--exclude', action='append'); s.add_argument('--batch-docs', type=int); s.add_argument('--batch-kb', type=int); s.add_argument('--profile'); s.add_argument('--lang', choices=['ko', 'en'], default='ko')
     s = command('slug'); s.add_argument('names', nargs='+')
     s = command('scan'); s.add_argument('--quick', action='store_true')
     command('ingest'); command('sync')
@@ -148,7 +187,7 @@ def parser():
     s = command('lint'); s.add_argument('--json', action='store_true'); s.add_argument('--strict', action='store_true')
     command('index')
     s = command('eval'); s.add_argument('--questions', required=True); s.add_argument('--k', type=int, default=3); s.add_argument('--answers'); s.add_argument('--json', action='store_true'); g = s.add_mutually_exclusive_group(); g.add_argument('--prepare', action='store_true'); g.add_argument('--score', action='store_true')
-    s = command('hooks'); s.add_argument('action', choices=['install', 'uninstall', 'show']); s.add_argument('--settings'); s.add_argument('--scope', choices=['project', 'user'], default='project')
+    s = command('hooks'); s.add_argument('action', choices=['install', 'uninstall', 'show']); s.add_argument('--settings'); s.add_argument('--scope', choices=['project', 'user'], default='project'); s.add_argument('--events'); s.add_argument('--diff', action='store_true')
     s = command('hook'); s.add_argument('event', choices=list(hooks.EVENTS.values()))
     s = command('agents-md'); s.add_argument('--write')
     return p
@@ -157,9 +196,14 @@ def parser():
 def main(argv=None):
     args = parser().parse_args(argv)
     wiki = None
+    if args.command == 'hooks' and args.events is not None:
+        unknown = set(args.events.split(',')) - set(hooks.EVENTS.values())
+        if unknown:
+            print('모르는 사건 이름: ' + ', '.join(sorted(unknown)), file=sys.stderr)
+            return 2
     try:
         if args.command == 'init':
-            result = str(init(args.target, args.docs, args.profile, args.lang))
+            result = str(init(args.target, args.docs, args.profile, args.lang, args.include, args.exclude, args.batch_docs, args.batch_kb))
         elif args.command == 'slug':
             result = '\n'.join(slug.slug(name) for name in args.names)
         elif args.command == 'eval':
@@ -205,7 +249,7 @@ def main(argv=None):
                 print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else lint.format_text(result))
                 return int(bool(result['errors']))
             elif c == 'index': result = {'groups': index.build(wiki)}
-            elif c == 'hooks': result = hooks.settings(wiki, args.action, args.settings, args.scope)
+            elif c == 'hooks': result = hooks.settings(wiki, args.action, args.settings, args.scope, args.events, args.diff)
             elif c == 'agents-md': result = agents_md.render(wiki, args.write)
             if c != 'hook':
                 state.append(wiki / '.kwiki/log.jsonl', {'ts': time.time(), 'command': c})

@@ -46,7 +46,7 @@ def ingest(wiki):
                 body = Path(item['path']).read_text(encoding='utf-8')
                 text = '---\nsource_id: ' + sid + '\nformat: transcript\nsha256: ' + sha + '\n---\n\n' + warning(cfg['lang']) + '\n\n' + body
             else:
-                text = normalize.document(item['path'], sid, sha, cfg['lang'])
+                text = normalize.document(item['path'], sid, sha, cfg['lang'], wiki=wiki)
             if manifest.digest(item['path']) != sha:
                 # 변환 중 바뀐 원문은 다음 ingest에서 새 해시로 처리한다.
                 continue

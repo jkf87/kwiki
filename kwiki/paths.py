@@ -89,8 +89,13 @@ def find(value=None):
     raise ValueError('--wiki 또는 KWIKI_WIKI를 지정하세요')
 
 
-def pages(wiki):
-    return sorted(p for p in Path(wiki).rglob('*.md') if not any(s.startswith('.') for s in p.relative_to(wiki).parts) and not p.is_symlink())
+def is_index_part(path, wiki):
+    relative = path.relative_to(wiki)
+    return len(relative.parts) == 1 and path.match('_index-*.md')
+
+
+def pages(wiki, include_indexes=False):
+    return sorted(p for p in Path(wiki).rglob('*.md') if not any(s.startswith('.') for s in p.relative_to(wiki).parts) and not p.is_symlink() and (include_indexes or not is_index_part(p, wiki)))
 
 
 def resource(folder, name, fallback):

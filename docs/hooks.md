@@ -14,6 +14,9 @@ kwiki hooks uninstall --wiki ./wiki   # kwiki 가 넣은 항목만 빼기
 - 기본은 프로젝트 설정(`./.claude/settings.json`). `--scope user` 는 사용자 설정(`~/.claude/settings.json`), `--settings <파일>` 은 그 파일.
 - 기존 훅과 다른 키는 그대로 둔다. 고치기 전에 같은 폴더에 `settings.json.kwiki-bak-<시각>` 백업을 남긴다.
 - 두 번 설치해도 항목이 겹치지 않는다. 같은 위키의 kwiki 항목을 빼고 다시 넣는다.
+- `--events post-tool-use,session-start` 처럼 쉼표로 고르면 그 훅만 넣는다(이름: `post-tool-use`, `session-start`, `user-prompt-submit`, `stop`, `session-end`). 다섯 개를 넣었다가 고른 것만으로 다시 설치하면 나머지는 빠진다. 사용자 설정에 넣을 때는 앞의 두 개만으로도 「쓴 문서를 대기열에」와 「세션 시작 때 한 줄」이 된다.
+- `kwiki hooks show --diff` 는 설정 파일을 고치지 않고 바뀔 줄만 unified diff 로 보인다. 남의 설정이나 사용자 전역 설정을 바꾸기 전에 이 출력을 보이고 승인을 받는다.
+- 문서 폴더에 `--include` 글롭이 걸려 있으면 훅도 그 글롭에 맞는 파일만 대기열에 넣는다.
 - 설정 파일이 JSON 으로 읽히지 않으면 아무것도 바꾸지 않고 까닭을 말한 뒤 종료코드 1 로 끝난다.
 - 훅 명령에는 `bin/kwiki` 와 위키의 절대 경로가 들어간다. 스킬 폴더나 위키를 옮겼으면 제거하고 다시 설치한다.
 - 위키가 여럿이면 위키마다 설치한다. 항목은 위키 경로로 구별된다.

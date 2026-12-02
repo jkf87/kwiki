@@ -1,6 +1,6 @@
 import re
 from . import state
-from .paths import pages, frontmatter, DEFAULT_PROFILE
+from .paths import pages, frontmatter, DEFAULT_PROFILE, is_index_part
 from .slug import slug
 
 CITE = re.compile(r'(?<!\[)\[([^\[\]\n|]+?)\s*\|\s*([^\]\n|]+)(?:\|\s*([^\]\n]+))?\](?!\])')
@@ -26,21 +26,23 @@ def check(wiki, strict=False):
     docs = state.read(wiki / '.kwiki/manifest.json', {'docs': {}})['docs']
     result, seen = [], {}
     index = (wiki / '_index.md').read_text(encoding='utf-8') if (wiki / '_index.md').exists() else ''
-    known = {p.relative_to(wiki).with_suffix('').as_posix() for p in pages(wiki)}
+    index += ''.join(p.read_text(encoding='utf-8') for p in pages(wiki, include_indexes=True) if is_index_part(p, wiki))
+    indexed = set(LINK.findall(index))
+    known = {p.relative_to(wiki).with_suffix('').as_posix() for p in pages(wiki, include_indexes=True)}
 
     def add(rule, path, message, warning=False, line=None):
         result.append(dict(rule=rule, path=path, line=line, message=message,
                            severity='warning' if warning and not strict else 'error'))
 
-    for p in pages(wiki):
+    for p in pages(wiki, include_indexes=True):
         rel = p.relative_to(wiki).as_posix()
         raw = p.read_text(encoding='utf-8')
         fm = frontmatter(raw)
-        is_page = rel not in prof['root_files']
+        is_page = rel not in prof['root_files'] and not is_index_part(p, wiki)
         folder = p.relative_to(wiki).parts[0]
-        fact = folder in prof['fact_dirs']
+        fact = folder in prof['fact_dirs'] and not is_index_part(p, wiki)
         text = prose(raw)
-        citations = list(CITE.finditer(LINK.sub(mask, text)))
+        citations = [] if is_index_part(p, wiki) else list(CITE.finditer(LINK.sub(mask, text)))
         if p.stat().st_size > cfg['max_file_kb'] * 1000:
             add('a', rel, '파일 크기 상한 초과')
         if fact and not citations:
@@ -72,9 +74,9 @@ def check(wiki, strict=False):
                 add('g', rel, 'manifest에 없는 출처: ' + sid, True, n)
             elif docs[sid].get('status') == 'gone' and not re.search(r'(출처 사라짐|source removed) \d{4}-\d{2}-\d{2}', cite.group(3) or ''):
                 add('h', rel, '사라진 출처 표시 없음: ' + sid, True, n)
-        if is_page and rel[:-3] not in LINK.findall(index):
+        if is_page and rel[:-3] not in indexed:
             add('i', rel, '색인에 없음', True)
-        if folder in prof['fact_dirs'] + prof['other_dirs'] and p.stem != slug(p.name):
+        if not is_index_part(p, wiki) and folder in prof['fact_dirs'] + prof['other_dirs'] and p.stem != slug(p.name):
             add('j', rel, '파일 이름이 슬러그 형식이 아님', True)
         if is_page and len(raw) > 8000 and not re.search(r'^## (?:지금 모습|Current picture)\s*$', text, re.M):
             add('k', rel, '8,000자 초과 쪽에 지금 모습 구역 없음', True)

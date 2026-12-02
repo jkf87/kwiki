@@ -701,4 +701,287 @@ class WikiTest(unittest.TestCase):
         self.assertEqual(item['status'], 'pending'); self.assertTrue(Path(item['normalized']).is_file())
 
 
+    def test_w0_named_roots_filters_hooks_quick_deleted(self):
+        other = self.base / 'other'; other.mkdir()
+        (self.docs / 'memory').mkdir()
+        inside = self.doc('memory/a.md'); outside = self.doc('log.jsonl')
+        (other / 'b.md').write_text('second')
+        init(self.wiki, ['claude=' + str(self.docs), 'global=' + str(other)],
+             include=['claude:memory/*.md', 'global:*.md'], batch_docs=3, batch_kb=40)
+        cfg = state.read(self.wiki / '.kwiki/config.json')
+        self.assertEqual((cfg['batch_docs'], cfg['batch_kb']), (3, 40))
+        hooks.run(self.wiki, 'post-tool-use', {'tool_input': {'file_path': str(outside)}})
+        self.assertEqual(queue.pending(self.wiki), [])
+        hooks.run(self.wiki, 'post-tool-use', {'tool_input': {'file_path': str(inside)}})
+        self.assertEqual(queue.pending(self.wiki)[0]['source_id'], 'claude/memory/a.md')
+        with patch('kwiki.manifest.os.walk', side_effect=AssertionError('full traversal')):
+            manifest.scan(self.wiki)
+        self.assertEqual(set(state.read(self.wiki / '.kwiki/manifest.json')['docs']),
+                         {'claude/memory/a.md', 'global/b.md'})
+        batches.ingest(self.wiki)
+        outside.write_text('ignored change')
+        self.assertEqual(manifest.scan(self.wiki, quick=True), 0)
+        manifest.quick_hook_scan(self.wiki, time.monotonic() + 5)
+        self.assertEqual(queue.pending(self.wiki), [])
+        inside.write_text('changed inside')
+        manifest.quick_hook_scan(self.wiki, time.monotonic() + 5)
+        self.assertEqual(queue.pending(self.wiki)[0]['source_id'], 'claude/memory/a.md')
+        self.assertEqual(manifest.scan(self.wiki, quick=True), 1)
+        batches.ingest(self.wiki)
+        inside.unlink()
+        manifest.quick_hook_scan(self.wiki, time.monotonic() + 5)
+        self.assertEqual(queue.pending(self.wiki)[-1]['kind'], 'deleted')
+        manifest.scan(self.wiki)
+        self.assertTrue(state.read(self.wiki / '.kwiki/manifest.json')['docs']['claude/memory/a.md']['deleted'])
+
+    def test_w0_overlap_legacy_and_reinit(self):
+        child = self.docs / 'nested'; child.mkdir(); child = child.resolve()
+        p = child / 'a.md'; p.write_text('a')
+        profile = (self.wiki / '.kwiki/profile.md').read_bytes()
+        init(self.wiki, ['parent=' + str(self.docs), 'child=' + str(child)],
+             include=['parent:nested/*.md', 'child:*.md'])
+        cfg = state.read(self.wiki / '.kwiki/config.json')
+        self.assertEqual(list(manifest.sources(cfg)), [('parent/nested/a.md', p)])
+        self.assertEqual(manifest.source_id(cfg, p), 'parent/nested/a.md')
+        self.assertEqual((self.wiki / '.kwiki/profile.md').read_bytes(), profile)
+        manifest.scan(self.wiki)
+        init(self.wiki, include=['parent:absent.md', 'child:*.md'])
+        manifest.quick_hook_scan(self.wiki, time.monotonic() + 5)
+        self.assertTrue(any(e['kind'] == 'deleted' and e['source_id'] == 'parent/nested/a.md' for e in queue.pending(self.wiki)))
+        manifest.scan(self.wiki)
+        self.assertIn('child/a.md', state.read(self.wiki / '.kwiki/manifest.json')['docs'])
+        cfg = dict(cfg, docs=[str(self.docs.resolve())]); cfg.pop('docs_opts')
+        self.assertEqual(list(manifest.sources(cfg)), [('nested/a.md', p)])
+        init(self.wiki, ['one=' + str(self.docs)], include=['**/*.md'], exclude=['nested/*'])
+        self.assertEqual(list(manifest.sources(state.read(self.wiki / '.kwiki/config.json'))), [])
+        with self.assertRaises(ValueError): init(self.wiki, ['same=' + str(self.docs), 'same=' + str(child)])
+        with self.assertRaises(ValueError): init(self.wiki, batch_docs=0)
+
+    def test_w0_redaction_types_and_safe_text(self):
+        from kwiki import redact
+        samples = [
+            'sk' + '-ant-' + 'a1B2' * 8, 'sk' + '-' + 'a1B2' * 8,
+            *[prefix + 'a1B2' * 9 for prefix in ('ghp_', 'gho_', 'ghs_', 'github_pat_')],
+            'AKIA' + 'A1' * 8, 'AIza' + 'a1B2_' * 7,
+            *['xox' + k + '-123456789-abcdef' for k in 'baprs'],
+            'hf_' + 'a1B2' * 8, 'glpat-' + 'a1B2' * 8,
+            'eyJabc.eyJdef.abc123', 'Bearer ' + 'a1B2' * 8,
+            '123456789:' + 'a1B2_' * 7,
+            '-----BEGIN RSA PRIVATE KEY-----\nabc123\n-----END RSA PRIVATE KEY-----',
+        ]
+        for value in samples:
+            with self.subTest(prefix=value[:8]):
+                clean, counts = redact.redact(value)
+                self.assertEqual(sum(counts.values()), 1)
+                self.assertNotIn(value, clean)
+                self.assertEqual(redact.find(clean), [])
+                self.assertEqual(redact.find('safe\n' + value)[0][0], 2)
+        for key in ('password', 'passwd', 'pwd', 'secret', 'token', 'api_key', 'api-key', 'access_key', '비밀번호', '암호'):
+            clean, counts = redact.redact(key + ': "abc123abc123"')
+            self.assertEqual(counts, {'assignment': 1})
+            self.assertIn(key + ': "', clean)
+        text = 'token: 대기열에 넣는다\npassword: onlyletterslong\ntoken: 123456789012'
+        self.assertEqual(redact.redact(text), (text, {}))
+        self.assertEqual(redact.redact('Bearer ' + samples[0])[1], {'anthropic': 1})
+
+    def test_w0_init_cli_options(self):
+        code, _, err = self.cli_output('init', str(self.wiki), '--docs', 'memory=' + str(self.docs),
+                                      '--include', '*.md', '--exclude', 'skip*', '--batch-docs', '2', '--batch-kb', '10')
+        self.assertEqual(code, 0, err)
+        cfg = state.read(self.wiki / '.kwiki/config.json')
+        self.assertEqual(cfg['docs_opts'][str(self.docs.resolve())],
+                         {'name': 'memory', 'include': ['*.md'], 'exclude': ['skip*']})
+        self.assertEqual((cfg['batch_docs'], cfg['batch_kb']), (2, 10))
+
+    def test_w0_normalized_and_secret_check(self):
+        key = 'sk-' + 'a1B2' * 9
+        p = self.doc(text='token: ' + key)
+        cfg = state.read(self.wiki / '.kwiki/config.json'); cfg.pop('redact')
+        state.write(self.wiki / '.kwiki/config.json', cfg)
+        batches.ingest(self.wiki)
+        item = state.read(self.wiki / '.kwiki/manifest.json')['docs']['a.md']
+        self.assertEqual(item['sha256'], manifest.digest(p))
+        self.assertNotIn(key, Path(item['normalized']).read_text())
+        log = (self.wiki / '.kwiki/log.jsonl').read_text()
+        self.assertNotIn(key, log); self.assertIn('redacted', log)
+        def check(*args):
+            return subprocess.run([sys.executable, str(ROOT / 'scripts/secret_check.py'), str(self.wiki), *args], capture_output=True, text=True)
+        result = check('--state'); self.assertEqual(result.returncode, 0, result.stdout)
+        secret = self.wiki / 'entities/secret.md'; secret.write_text('safe\n' + key)
+        result = check(); self.assertEqual(result.returncode, 1)
+        self.assertIn(':2:openai', result.stdout); self.assertNotIn(key, result.stdout)
+        secret.unlink()
+        raw = self.wiki / '.kwiki/staging/raw.txt'; raw.write_text(key)
+        self.assertEqual(check().returncode, 0)
+        self.assertEqual(check('--state').returncode, 1)
+        self.config(redact=False)
+        self.assertIn(key, normalize.document(p, 'a.md', manifest.digest(p), wiki=self.wiki))
+
+
+class W0FixTest(unittest.TestCase):
+    setUp = WikiTest.setUp
+    doc = WikiTest.doc
+
+    def test_events_subset_reinstall_and_unknown(self):
+        p = self.base / 'settings.json'
+        hooks.settings(self.wiki, 'install', p)
+        hooks.settings(self.wiki, 'install', p, events='post-tool-use,session-start')
+        active = {k for k, v in state.read(p)['hooks'].items() if v}
+        self.assertEqual(active, {'PostToolUse', 'SessionStart'})
+        before = p.read_bytes()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(['hooks', 'install', '--wiki', str(self.wiki), '--settings', str(p), '--events', 'unknown'])
+        self.assertEqual(code, 2)
+        self.assertIn('unknown', err.getvalue())
+        self.assertEqual(p.read_bytes(), before)
+        hooks.settings(self.wiki, 'uninstall', p)
+        self.assertFalse(any(state.read(p)['hooks'].values()))
+
+    def test_show_diff_read_only(self):
+        p = self.base / 'settings.json'
+        p.write_text('{"theme":"dark"}')
+        before = p.read_bytes()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(['hooks', 'show', '--wiki', str(self.wiki), '--settings', str(p), '--events', 'session-start', '--diff'])
+        self.assertEqual(code, 0)
+        self.assertTrue(out.getvalue().startswith('--- '))
+        self.assertIn('SessionStart', out.getvalue())
+        self.assertNotIn('PostToolUse', out.getvalue())
+        self.assertEqual(p.read_bytes(), before)
+        self.assertEqual(list(self.base.glob('settings.json.kwiki-bak-*')), [])
+        hooks.settings(self.wiki, 'install', p, events='session-start')
+        self.assertEqual(hooks.settings(self.wiki, 'show', p, events='session-start', diff=True), '바뀔 것 없음')
+
+    def test_path_patterns(self):
+        for path, pat, expected in [
+            ('p/memory/a.md', '*/memory/*.md', True),
+            ('p/q/memory/a.md', '*/memory/*.md', False),
+            ('p/memory/sub/a.md', '*/memory/*.md', False),
+            ('skills/x/a.md', 'skills/x/**/*.md', True),
+            ('skills/x/a/b/c.md', 'skills/x/**/*.md', True),
+            ('skills/y/a.md', 'skills/x/**/*.md', False),
+            ('CLAUDE.md', 'CLAUDE.md', True),
+            ('sub/CLAUDE.md', 'CLAUDE.md', False),
+            ('a.md', '**/*.md', True),
+        ]:
+            with self.subTest(path=path, pattern=pat):
+                self.assertEqual(manifest.path_match(path, pat), expected)
+
+    def test_scan_hook_same_set_without_glob_or_symlink_recursion(self):
+        names = ['p/memory/a.md', 'p/memory/skip.md', 'p/memory/sub/b.md',
+                 'skills/x/a.md', 'skills/x/sub/b.md', 'skills/y/c.md', 'CLAUDE.md', '.hidden/a.md']
+        for name in names:
+            p = self.docs / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text('content')
+        init(self.wiki, include=['*/memory/*.md', 'skills/x/**/*.md', 'CLAUDE.md'], exclude=['**/skip.md'])
+        (self.docs / 'skills/x/link').symlink_to(self.docs, target_is_directory=True)
+        cfg = state.read(self.wiki / '.kwiki/config.json')
+        with patch.object(Path, 'glob', side_effect=AssertionError('disk glob forbidden')):
+            scanned = {sid for sid, p in manifest.sources(cfg)}
+            selected = {manifest.source_id(cfg, (self.docs / n).resolve()) for n in names} - {None}
+            for name in names:
+                hooks.run(self.wiki, 'post-tool-use', {'tool_input': {'file_path': str(self.docs / name)}})
+        expected = {'p/memory/a.md', 'skills/x/a.md', 'skills/x/sub/b.md', 'CLAUDE.md'}
+        self.assertEqual(scanned, expected)
+        self.assertEqual(selected, expected)
+        self.assertEqual({e['source_id'] for e in queue.pending(self.wiki)}, expected)
+
+
+class IndexPartitionTest(unittest.TestCase):
+    def setUp(self):
+        WikiTest.setUp(self)
+        (self.wiki / 'SKILL.md').write_text('# Test skill\n')
+
+    config = WikiTest.config
+    page = WikiTest.page
+
+    def populate(self, folder, count):
+        directory = self.wiki / folder
+        directory.mkdir(exist_ok=True)
+        for n in range(count):
+            (directory / ('p' + str(n) + '.md')).write_text(
+                '---\ntitle: 쪽 ' + str(n) + '\ntype: entity\nupdated: 2026-01-01\n---\n- 사실 [a.md | n.d.]\n')
+
+    def indexes(self):
+        return [self.wiki / '_index.md'] + sorted(self.wiki.glob('_index-*.md'))
+
+    def assert_indexed_once(self):
+        from kwiki.paths import pages
+        text = '\n'.join(p.read_text() for p in self.indexes())
+        links = lint.LINK.findall(text)
+        for p in pages(self.wiki):
+            if p.relative_to(self.wiki).as_posix() not in lint.profile(self.wiki)['root_files']:
+                self.assertEqual(links.count(p.relative_to(self.wiki).with_suffix('').as_posix()), 1)
+        self.assertFalse([i for i in lint.check(self.wiki)['issues'] if i['rule'] in ('a', 'i', 'c')])
+        for p in self.indexes():
+            self.assertLessEqual(p.stat().st_size, 1800)
+
+    def test_partition_small_bytes(self):
+        self.page()
+        target = self.wiki / '_index.md'
+        target.write_text('수동\n')
+        (self.wiki / '_index-old.md').write_text('stale')
+        index.build(self.wiki)
+        self.assertEqual(target.read_bytes(), ('수동\n\n' + index.START + '\n## entities\n\n'
+                         '- [[entities/a]] — Acme · 출처 1\n\n' + index.END + '\n').encode())
+        self.assertFalse(list(self.wiki.glob('_index-*.md')))
+
+    def test_partition_split_and_lint(self):
+        self.config(max_file_kb=2)
+        self.populate('entities', 2)
+        self.populate('relations', 30)
+        self.populate('metrics', 10)
+        index.build(self.wiki)
+        self.assertTrue((self.wiki / '_index-relations.md').exists())
+        self.assertIn('## entities', (self.wiki / '_index.md').read_text())
+        self.assert_indexed_once()
+
+    def test_partition_continuation_first_folder(self):
+        self.config(max_file_kb=2)
+        self.populate('entities', 80)
+        index.build(self.wiki)
+        self.assertTrue((self.wiki / '_index-entities-2.md').exists())
+        self.assert_indexed_once()
+
+    def test_partition_shrink_removes_parts(self):
+        self.config(max_file_kb=2)
+        self.populate('relations', 80)
+        index.build(self.wiki)
+        self.assertTrue(list(self.wiki.glob('_index-*.md')))
+        for p in (self.wiki / 'relations').glob('*.md'):
+            p.unlink()
+        index.build(self.wiki)
+        self.assertFalse(list(self.wiki.glob('_index-*.md')))
+
+    def test_partition_idempotent(self):
+        self.config(max_file_kb=2)
+        self.populate('relations', 80)
+        index.build(self.wiki)
+        before = {p.name: p.read_bytes() for p in self.indexes()}
+        index.build(self.wiki)
+        self.assertEqual(before, {p.name: p.read_bytes() for p in self.indexes()})
+
+    def test_partition_manual_prefix_and_suffix(self):
+        self.config(max_file_kb=2)
+        target = self.wiki / '_index.md'
+        prefix, suffix = '# 수동 지도\n보존\n', '\n수동 끝\n'
+        target.write_text(prefix + index.START + '\n' + index.END + suffix)
+        self.populate('relations', 80)
+        index.build(self.wiki)
+        self.assertTrue(target.read_text().startswith(prefix))
+        self.assertTrue(target.read_text().endswith(suffix))
+
+    def test_partition_root_rules_and_links(self):
+        self.config(max_file_kb=2)
+        self.populate('relations', 80)
+        index.build(self.wiki)
+        part = self.wiki / '_index-relations.md'
+        part.write_text(part.read_text() + '\n[[missing]]\n' + 'x' * 2100)
+        issues = [i for i in lint.check(self.wiki)['issues'] if i['path'] == part.name]
+        self.assertEqual({i['rule'] for i in issues}, {'a', 'c'})
+
+
 if __name__ == '__main__': unittest.main()

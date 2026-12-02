@@ -1,4 +1,5 @@
 import json
+import difflib
 import shlex
 import sys
 import time
@@ -9,7 +10,11 @@ from .paths import ROOT
 EVENTS = {'PostToolUse': 'post-tool-use', 'SessionStart': 'session-start', 'UserPromptSubmit': 'user-prompt-submit', 'Stop': 'stop', 'SessionEnd': 'session-end'}
 
 
-def settings(wiki, action, path=None, scope='project'):
+def settings(wiki, action, path=None, scope='project', events=None, diff=False):
+    selected = set(EVENTS.values()) if events is None else set(events.split(','))
+    unknown = selected - set(EVENTS.values())
+    if unknown:
+        raise ValueError('모르는 사건 이름: ' + ', '.join(sorted(unknown)))
     p = Path(path).expanduser() if path else (Path.home() / '.claude/settings.json' if scope == 'user' else Path.cwd() / '.claude/settings.json')
     old = p.read_text(encoding='utf-8') if p.exists() else '{}'
     try:
@@ -38,12 +43,22 @@ def settings(wiki, action, path=None, scope='project'):
         hooks[event] = retained
     if action != 'uninstall':
         for event, name in EVENTS.items():
+            if name not in selected:
+                continue
             cmd = shlex.join(['python3', str(ROOT / 'bin/kwiki'), 'hook', name, '--wiki', str(wiki)])
             entry = {'hooks': [{'type': 'command', 'command': cmd, 'timeout': 5}]}
             if event == 'PostToolUse':
                 entry['matcher'] = 'Write|Edit|MultiEdit|NotebookEdit'
             hooks.setdefault(event, []).append(entry)
     if action == 'show':
+        if diff:
+            if json.loads(old) == data:
+                return '바뀔 것 없음'
+            before = old
+            if before and not before.endswith('\n'):
+                before += '\n'
+            after = json.dumps(data, ensure_ascii=False, indent=2) + '\n'
+            return ''.join(difflib.unified_diff(before.splitlines(True), after.splitlines(True), fromfile=str(p), tofile=str(p) + ' (merged)')) or '바뀔 것 없음'
         return data
     if p.exists():
         state.atomic(p.with_name(p.name + '.kwiki-bak-' + str(time.time_ns())), old)
@@ -77,10 +92,9 @@ def run(wiki, event, payload, budget=1.5):
         raw = inp.get('file_path') or inp.get('notebook_path')
         if raw:
             p = Path(raw).expanduser().resolve()
-            roots = [Path(r) for r in cfg['docs']]
-            if any(p == r or r in p.parents for r in roots) and p.is_file():
-                # 도구 훅에서는 본문 해시·정규화 없이 메타데이터 사건만 남긴다.
-                sid = next((r.name + '/' if len(roots) > 1 else '') + p.relative_to(r).as_posix() for r in roots if r in p.parents)
+            sid = manifest.source_id(cfg, p)
+            if sid is not None and p.is_file():
+                # Metadata only; ingestion computes the content hash.
                 st = p.stat()
                 with state.mutex(wiki, timeout=.05):
                     signature = [st.st_size, st.st_mtime_ns]
@@ -90,7 +104,7 @@ def run(wiki, event, payload, budget=1.5):
     elif event in ('session-start', 'user-prompt-submit'):
         checkpoint = state.read(wiki / '.kwiki/hook_scan.json', {})
         if event == 'session-start' or time.time() - checkpoint.get('ts', 0) >= 60:
-            manifest.quick_hook_scan(wiki, deadline)
+            manifest.quick_hook_scan(wiki, deadline, cfg)
             state.write(wiki / '.kwiki/hook_scan.json', {'ts': time.time()})
         return injection(wiki)
     elif event in ('stop', 'session-end'):

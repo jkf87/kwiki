@@ -140,6 +140,18 @@ kwiki --help
 에이전트는 `SKILL.md` 의 순서대로 문서를 읽고 위키를 채운다.
 `kwiki status` 는 대기열, 배치, 건너뛴 문서, 잠금, 검사 요약을 보인다.
 
+문서가 여러 폴더에 있으면, 사용자는 `--docs` 를 여러 번 준다. `--docs 이름=경로` 는 그 폴더에 이름을 붙인다.
+`--include '이름:글롭'` 은 그 폴더에서 글롭에 맞는 파일만 문서로 본다. 이때 `source_id` 는 `이름/상대 경로` 가 된다.
+
+```bash
+kwiki init ~/agent-wiki --profile agent-memory \
+  --docs claude=~/.claude/projects --include 'claude:*/memory/*.md' \
+  --docs codex=~/.codex/memories --include 'codex:MEMORY.md'
+```
+
+스크립트는 문서를 정규화할 때 키·토큰 꼴의 값을 `[REDACTED:종류]` 로 가린다. 설정 `redact` 가 이 동작을 끈다.
+`python3 scripts/secret_check.py <위키> --state` 는 위키와 정규화본에 남은 비밀 값의 수를 센다.
+
 사용자는 질문을 평소처럼 한다. 사용자가 「위키에서 찾아서 답해 줘」라고 하면, 에이전트는 위키만 읽고 출처를 붙여 답한다.
 
 위키를 계속 쓴다면, 사용자는 프로젝트 폴더에서 훅을 설치한다.
@@ -213,6 +225,7 @@ Claude Code 가 훅을 실행한다. 훅은 바뀐 문서를 대기열에 적고
 - **대기열.** 에이전트가 문서 폴더에 문서를 쓰면, `PostToolUse` 훅이 대기열에 한 줄을 적는다.
 - **알림.** 세션을 시작하면, 훅이 「위키가 있다, 대기열 N건」을 한 줄로 알린다.
 - **설치.** `kwiki hooks install` 은 기존 `settings.json` 에 훅을 병합하고 백업을 남긴다.
+- **고르기.** `--events post-tool-use,session-start` 는 고른 훅만 설치한다. `kwiki hooks show --diff` 는 바뀔 줄만 보인다.
 
 **Exhibit 3. 훅은 대기열과 한 줄 알림만 만든다**
 
@@ -253,7 +266,7 @@ kwiki에는 대화 기록에서 사실을 뽑는 기능도 있다. 이 기능은
 
 원본의 지침은 M&A 실사용이었다. kwiki는 공통 규칙(`prompts/core.md`)과 프로필을 나눴다.
 
-**Exhibit 5. kwiki는 프로필 4개를 싣는다**
+**Exhibit 5. kwiki는 프로필 5개를 싣는다**
 
 | 프로필 | 어떤 자료 |
 |---|---|
@@ -261,6 +274,7 @@ kwiki에는 대화 기록에서 사실을 뽑는 기능도 있다. 이 기능은
 | `deal` | 인수·투자 실사 자료(원본의 관점) |
 | `course` | 강의계획서, 슬라이드, 과제, 평가 기준, 공지 |
 | `research` | 논문·기술 보고서 묶음 |
+| `agent-memory` | 여러 에이전트의 메모리·규칙 파일. 에이전트끼리 다른 기억을 드러낸다 |
 
 출처: `profiles/`
 
@@ -291,6 +305,8 @@ kwiki agents-md --wiki ~/notes/wiki --write AGENTS.md
 | 명령 | 하는 일 |
 |---|---|
 | `kwiki init <위키> --docs <폴더> --profile <이름\|파일>` | 빈 위키 폴더와 설정을 만든다. 다시 실행해도 기존 내용을 덮지 않는다 |
+| `kwiki init … --docs 이름=경로 --include '이름:글롭' --exclude '이름:글롭'` | 문서 폴더에 이름을 붙이고, 글롭에 맞는 파일만 문서로 본다 |
+| `kwiki init … --batch-docs N --batch-kb N` | 배치 하나의 문서 수와 크기 상한을 정한다 |
 | `kwiki sync` | 바뀐 문서를 찾고, 정규화하고, 배치를 만들고, 할 일을 출력한다 |
 | `kwiki scan [--quick]` · `kwiki ingest` | `sync` 의 앞 단계만 따로 한다 |
 | `kwiki next [--agent 이름]` | 배치 하나를 집는다(JSON: 읽을 정규화본, 문서 슬러그, 바뀐 문서의 이전 판) |
@@ -302,7 +318,7 @@ kwiki agents-md --wiki ~/notes/wiki --write AGENTS.md
 | `kwiki index` | `_index.md` 의 목록을 다시 만든다(에이전트가 쓴 위쪽 안내는 그대로 둔다) |
 | `kwiki slug <이름…>` | 이름을 슬러그로 바꾼다 |
 | `kwiki eval --questions q.json --k 3 --prepare\|--score` | Recall^k 를 채점한다 |
-| `kwiki hooks install\|uninstall\|show` | Claude Code 훅을 설치하고 제거한다 |
+| `kwiki hooks install\|uninstall\|show [--events 목록] [--diff]` | Claude Code 훅을 설치하고 제거한다. `--events` 는 훅을 고르고 `--diff` 는 바뀔 줄만 보인다 |
 | `kwiki agents-md [--write AGENTS.md]` | 훅이 없는 에이전트용 안내 조각을 낸다 |
 
 출처: `kwiki --help`

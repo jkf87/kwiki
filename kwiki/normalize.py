@@ -4,6 +4,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from .paths import warning
+from . import redact, state
 
 
 def convert(path):
@@ -49,8 +50,13 @@ def convert(path):
     raise ValueError('지원하지 않는 확장자: ' + ext)
 
 
-def document(path, sid, sha, lang='ko'):
-    return '---\nsource_id: ' + sid + '\nformat: ' + Path(path).suffix + '\nsha256: ' + sha + '\n---\n\n' + warning(lang) + '\n\n' + convert(path)
+def document(path, sid, sha, lang='ko', wiki=None):
+    text = '---\nsource_id: ' + sid + '\nformat: ' + Path(path).suffix + '\nsha256: ' + sha + '\n---\n\n' + warning(lang) + '\n\n' + convert(path)
+    if wiki is None or state.read(wiki / '.kwiki/config.json', {}).get('redact', True):
+        text, counts = redact.redact(text)
+        if counts and wiki is not None:
+            state.append(wiki / '.kwiki/log.jsonl', {'source_id': sid, 'redacted': counts})
+    return text
 
 
 def retryable(item):
