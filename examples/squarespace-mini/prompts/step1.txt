@@ -1,0 +1,1 @@
+kwiki 스킬로 ./wiki 위키를 지어 줘. 문서 폴더는 ./docs 이고 kwiki init 은 이미 해 뒀어. kwiki 명령은 PATH 에 있어. 끝나면 무엇을 만들었는지 짧게 알려 줘.

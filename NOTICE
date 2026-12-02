@@ -1,0 +1,90 @@
+kwiki
+Copyright (c) 2026 jkf87
+Licensed under the MIT License (see LICENSE).
+
+This project adapts material from:
+
+  anthropics/claude-quickstarts
+  https://github.com/anthropics/claude-quickstarts
+  Directory: managed-agents/knowledge-wiki
+  Commit: 4a4224b
+  License: MIT
+  Copyright (c) 2023 Anthropic
+
+The MIT License of the original applies to the adapted portions:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+What was taken
+--------------
+
+1. The method in the original prompts, rewritten in Korean as instructions to
+   the host agent (prompts/*.md, profiles/deal.md, templates/wiki_SKILL.md):
+   - the extractor, resolver, analyzer, organizer and analyst system prompts
+     (prompts/analyzer_system.md, prompts/organizer_system.md,
+     prompts/baseline_system.md and the EXTRACTOR_SYSTEM, RESOLVER_SYSTEM and
+     ANALYST_SYSTEM strings in the notebook);
+   - the wiki schema (the notebook's WIKI_SCHEMA): the root files, one node per
+     entity, per-document relations / metrics / open_questions files, the slug
+     rule, "look for near spellings before creating a file";
+   - the consolidation preferences (the notebook's STEERING): placement of
+     facts in each entity's own file, the escalations list, the "Where to
+     start" map, the "Current picture" section for long nodes, duplicate
+     folding.
+   No file of the original is copied verbatim into prompts/ or profiles/.
+
+2. Example data used in the recorded test run (examples/squarespace-mini/docs/):
+   example_data/analyst_note_synthetic.md and
+   example_data/data_provider_extract.csv, and the quickstart's README.md and
+   skill.md (saved as quickstart_readme.md and quickstart_skill.md) used as two
+   small public input documents. These four files are reproduced unchanged.
+   example_data/analyst_note.docx was also used in the test run but is not
+   included here. The wiki under examples/squarespace-mini/wiki/ was written
+   by an agent from these documents.
+
+What was changed
+----------------
+
+- Runtime: the original starts agents through the Claude Managed Agents API
+  from a notebook, with a lead agent writing the workflow. kwiki has no
+  orchestrator; the host agent follows SKILL.md with its own tools, and a
+  standard-library Python script handles queueing, hashing, batching, locks,
+  lint and indexing.
+- Domain: the original prompts are written for M&A due diligence. The common
+  rules were separated (prompts/core.md) from domain profiles (profiles/).
+  The original domain view is kept as profiles/deal.md; generic, course and
+  research profiles are new.
+- Stages: extraction is split into drafting (to a staging area) and merging
+  (one writer under a lock), instead of concurrent extractors writing shared
+  files and reconciling by read-back. The stage order is
+  extract -> merge -> resolve -> analyze -> organize.
+- Storage: a plain folder instead of a memory store. Files can be deleted, so
+  "MOVED TO" stubs are not used; links are repointed and the old file removed.
+- Formats: links are root-relative paths ([[entities/slug]]) instead of bare
+  slugs; the provenance tag is [source_id | as-of] with an optional third field
+  for removed sources; frontmatter is flat (title, type, updated, description,
+  aliases).
+- New: incremental updates (new / changed / deleted documents by content
+  hash), marking of facts whose source was removed, Claude Code hooks, an
+  AGENTS.md snippet for other agents, resumable batches, lint, an optional
+  session-transcript path (adapted from the analyzer prompt's transcript
+  handling), and a Recall^k scorer.
+- Dropped: the lead agent and its workflow, cost estimation and the budget
+  cap, the EDGAR data-room fetch scripts, and the notebook's 21-question
+  comparison.

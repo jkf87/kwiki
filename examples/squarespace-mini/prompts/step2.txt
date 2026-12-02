@@ -1,0 +1,1 @@
+later/followup_note_synthetic.md 를 읽고 같은 내용을 Write 도구로 docs/followup_note_synthetic.md 에 저장해 줘. 위키 갱신은 아직 하지 마. 저장만 하고 끝내.

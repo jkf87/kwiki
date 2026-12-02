@@ -1,0 +1,12 @@
+{"questions":[
+ {"id":"q1","question":"Permira가 Squarespace에 제시한 주당 인수가는 지금 얼마인가? 바뀌었다면 이전 값과 바뀐 날짜도 말하라.",
+  "key":[{"id":"q1.1","text":"현재 주당 $46.50","match":["46\\.50?"]},
+         {"id":"q1.2","text":"이전 값 $44.00 (대체됨)","match":["44(\\.00)?"]},
+         {"id":"q1.3","text":"올린 날짜 2024년 9월 9일 노트 기준","match":["2024[-년. ]*0?9[-월. ]*0?9","Sep(tember)?\\.? 9,? 2024"]},
+         {"id":"q1.4","text":"출처 줄에 후속 노트 인용","match":["followup_note_synthetic\\.md"]}]},
+ {"id":"q2","question":"Squarespace의 FY2023 EBITDA는 얼마인가? 자료마다 값이 다르면 왜 다른지도 말하라.",
+  "key":[{"id":"q2.1","text":"보고된 adjusted EBITDA $235.4M","match":["235\\.4"]},
+         {"id":"q2.2","text":"Credit Agreement 정의 Consolidated EBITDA 약 $252M (추정)","match":["252"]},
+         {"id":"q2.3","text":"정의 차이(addback) 때문이라는 설명","match":["addback","애드백","가산","더해","정의"]},
+         {"id":"q2.4","text":"출처 줄에 analyst note 인용","match":["analyst_note_synthetic\\.md"]}]}
+]}
