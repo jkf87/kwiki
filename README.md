@@ -214,6 +214,7 @@ flowchart LR
 - **새 문서.** 스크립트가 새 문서를 배치로 만든다. 에이전트는 그 배치만 읽는다.
 - **바뀐 문서.** 스크립트는 내용 해시로 바뀐 문서를 찾는다. 에이전트는 바뀐 값을 `SUPERSEDED` 로 남긴다.
 - **지운 문서.** 에이전트는 사실 줄을 지우지 않는다. `kwiki retire` 가 출처 줄에 「출처 사라짐」을 붙인다.
+- **사용자 결정.** 사용자가 충돌에서 값을 고르면 에이전트가 그 결정을 `decisions.md` 에 적는다. 다음 갱신은 이 파일을 읽는다. 그래서 닫은 충돌과 제외한 사실이 다시 들어오지 않는다.
 
 그래서 문서가 1개 바뀌면 에이전트가 읽는 양도 문서 1개 분량이다.
 
@@ -312,6 +313,7 @@ kwiki agents-md --wiki ~/notes/wiki --write AGENTS.md
 | `kwiki next [--agent 이름]` | 배치 하나를 집는다(JSON: 읽을 정규화본, 문서 슬러그, 바뀐 문서의 이전 판) |
 | `kwiki done <배치> --stage extracted\|merged` | 배치의 단계를 기록한다 |
 | `kwiki retire <배치>` | 지운 문서의 출처 줄에 「출처 사라짐」을 붙인다 |
+| `kwiki merge-staged [--batch 배치] [--dry-run] [--report 경로]` | 새 문서 배치의 초안을 판단 없이 넣는다(같은 슬러그·정확한 별칭만 합침, read-back 검사) |
 | `kwiki lock acquire\|release\|status` | 잠금을 잡고 푼다 |
 | `kwiki status [--json]` | 지금 상태를 보인다 |
 | `kwiki lint [--strict] [--json]` | 형식을 검사한다. 오류가 있으면 종료코드 1 을 낸다 |

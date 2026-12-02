@@ -3,7 +3,7 @@ name: deal
 description: 인수·투자 실사 자료(공시, 계약서, 이사회 자료, 분석 노트, 데이터 제공사 표)용. 원본 퀵스타트의 관점
 fact_dirs: [entities, relations, metrics]
 other_dirs: [open_questions]
-root_files: [_index.md, escalations.md, SKILL.md]
+root_files: [_index.md, escalations.md, SKILL.md, decisions.md]
 required_frontmatter: [title, type, updated]
 page_types: [company, person, fund, shell_entity, advisor, metric_definition, contract, event, document, relation, metric, question]
 ---

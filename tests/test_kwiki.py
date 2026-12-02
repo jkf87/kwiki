@@ -984,4 +984,221 @@ class IndexPartitionTest(unittest.TestCase):
         self.assertEqual({i['rule'] for i in issues}, {'a', 'c'})
 
 
+
+class MechMergeTest(unittest.TestCase):
+    setUp = WikiTest.setUp
+    config = WikiTest.config
+    doc = WikiTest.doc
+    page = WikiTest.page
+
+    def stage(self, files=None, change='new', kind='docs'):
+        self.doc()
+        batches.ingest(self.wiki)
+        batch = batches.claim(self.wiki, 'extractor')
+        batches.done(self.wiki, batch['id'], 'extracted')
+        batch = state.read(batches.batch_path(self.wiki, batch['id']))
+        batch['kind'] = kind
+        batch['sources']['a.md']['change'] = change
+        state.write(batches.batch_path(self.wiki, batch['id']), batch)
+        for relative, text in (files or {'entities/widget.md': '## Facts\n- Fact [a.md | n.d.]\n'}).items():
+            state.atomic(self.wiki / '.kwiki/staging' / batch['id'] / relative, text)
+        return batch['id']
+
+    def merge(self, **kwargs):
+        from kwiki import mechmerge
+        return mechmerge.merge(self.wiki, **kwargs)
+
+    def test_new_and_idempotent(self):
+        bid = self.stage()
+        result, code = self.merge()
+        self.assertEqual(code, 0, result)
+        page = self.wiki / 'entities/widget.md'
+        before = page.read_bytes()
+        self.assertEqual(state.read(batches.batch_path(self.wiki, bid))['status'], 'merged')
+        self.assertIsNone(state.read(self.wiki / '.kwiki/lock'))
+        self.assertEqual(lint.frontmatter(page.read_text())['type'], 'entity')
+        self.merge()
+        self.assertEqual(before, page.read_bytes())
+        # Reprocess identical staging, too.
+        batch = state.read(batches.batch_path(self.wiki, bid)); batch['status'] = 'extracted'
+        state.write(batches.batch_path(self.wiki, bid), batch)
+        self.assertEqual(self.merge()[1], 0)
+        self.assertEqual(before, page.read_bytes())
+
+    def test_same_slug_preserves_and_cites(self):
+        self.page('widget', '## Old\n- Fact [root/a.md | n.d.]\nKeep this.\n', aliases='aliases: ["Old"]\n')
+        self.stage({'entities/widget.md': '---\ntitle: New\naliases: ["New"]\n---\n## Extra\n- Fact [other/b.md | 2026-01]\n- Extra [a.md | n.d.]\n'})
+        result, code = self.merge()
+        self.assertEqual(code, 0, result)
+        text = (self.wiki / 'entities/widget.md').read_text()
+        self.assertIn('- Fact [root/a.md | n.d.] [other/b.md | 2026-01]', text)
+        self.assertIn('Keep this.', text)
+        self.assertEqual(text.count('- Fact'), 1)
+        self.assertEqual(lint.frontmatter(text)['title'], 'Acme')
+        self.assertEqual(lint.frontmatter(text)['aliases'], ['Old', 'New'])
+        self.assertEqual(len(result['multi_root']), 1)
+
+    def test_exact_alias(self):
+        self.page('canonical', aliases='aliases: ["Widget"]\n')
+        self.stage()
+        self.assertEqual(self.merge()[1], 0)
+        self.assertFalse((self.wiki / 'entities/widget.md').exists())
+        self.assertIn('- Fact', (self.wiki / 'entities/canonical.md').read_text())
+
+    def test_reverse_alias(self):
+        self.page('canonical')
+        self.stage({'entities/widget.md': '---\naliases: ["Canonical"]\n---\n- Fact [a.md | n.d.]\n'})
+        self.assertEqual(self.merge()[1], 0)
+        self.assertFalse((self.wiki / 'entities/widget.md').exists())
+
+    def test_ambiguous(self):
+        self.page('first', aliases='aliases: ["Widget"]\n')
+        self.page('second', aliases='aliases: ["Widget"]\n')
+        self.stage()
+        result, code = self.merge()
+        self.assertEqual(code, 0, result)
+        self.assertEqual(len(result['ambiguous']), 1)
+        self.assertTrue((self.wiki / 'entities/widget.md').exists())
+
+    def test_partial_not_merged_and_report(self):
+        self.page('widget-cli')
+        self.stage()
+        destination = self.base / 'report.json'
+        result, code = self.merge(report_path=destination)
+        self.assertEqual(code, 0, result)
+        self.assertTrue((self.wiki / 'entities/widget.md').exists())
+        self.assertTrue(destination.with_suffix('.md').exists())
+        self.assertEqual(len(json.loads(destination.read_text())['dup_candidates']), 1)
+
+    def test_document_files_frontmatter(self):
+        old = '---\ntitle: Original\ntype: relation\nupdated: 2026-01-01\n---\n- Old [a.md | n.d.]\n'
+        state.atomic(self.wiki / 'relations/a.md', old)
+        self.stage({'relations/a.md': '---\ntitle: New\ndescription: Detail\n---\n- New [a.md | n.d.]\n',
+                    'metrics/a.md': '- Number [a.md | n.d.]\n', 'changes/a.md': 'ignored'})
+        result, code = self.merge()
+        self.assertEqual(code, 0, result)
+        text = (self.wiki / 'relations/a.md').read_text()
+        self.assertEqual(text.count('---'), 2)
+        self.assertIn('description: Detail', text)
+        self.assertIn('- Old [a.md | n.d.]', text)
+        self.assertEqual((self.wiki / 'metrics/a.md').read_text(), '- Number [a.md | n.d.]\n')
+        self.assertEqual(len(result['ignored']), 1)
+
+    def test_frontmatter_required(self):
+        profile = self.wiki / '.kwiki/profile.md'
+        profile.write_text(profile.read_text().replace('[title, type, updated]', '[title, type, updated, description]'))
+        self.stage({'entities/widget.md': '---\ntype: invalid\n---\n- Fact [a.md | n.d.]\n'})
+        self.assertEqual(self.merge()[1], 0)
+        text = (self.wiki / 'entities/widget.md').read_text()
+        self.assertEqual(text.count('---'), 2)
+        self.assertEqual(lint.frontmatter(text)['type'], 'entity')
+        self.assertIn('description', lint.frontmatter(text))
+
+    def test_readback_failure_not_merged(self):
+        bid = self.stage()
+        from kwiki import mechmerge
+        original = Path.read_text
+        def bad_read(path, *args, **kwargs):
+            if path == self.wiki / 'entities/widget.md': return '- Lost [a.md | n.d.]\n'
+            return original(path, *args, **kwargs)
+        with patch.object(Path, 'read_text', bad_read):
+            result, code = self.merge()
+        self.assertEqual(code, 1, result)
+        self.assertIn('read-back', result['error'])
+        self.assertEqual(state.read(batches.batch_path(self.wiki, bid))['status'], 'extracted')
+        self.assertIsNone(state.read(self.wiki / '.kwiki/lock'))
+
+    def test_skips_changed_and_kinds(self):
+        for change, kind in [('changed', 'docs'), ('new', 'deleted'), ('new', 'transcript')]:
+            with self.subTest(kind=kind):
+                bid = self.stage(change=change, kind=kind) if not batches.listing(self.wiki) else batches.listing(self.wiki)[0]['id']
+                b = state.read(batches.batch_path(self.wiki, bid)); b['kind'] = kind; b['sources']['a.md']['change'] = change
+                state.write(batches.batch_path(self.wiki, bid), b)
+                result, code = self.merge()
+                self.assertEqual(code, 0, result)
+                self.assertEqual(len(result['skipped']), 1)
+                self.assertFalse((self.wiki / 'entities/widget.md').exists())
+
+    def test_dry_run_no_writes(self):
+        self.stage()
+        def snapshot(): return {p.relative_to(self.wiki): p.read_bytes() for p in self.wiki.rglob('*') if p.is_file()}
+        before = snapshot()
+        out = self.base / 'report.json'
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(['--wiki', str(self.wiki), 'merge-staged', '--dry-run', '--report', str(out)]), 0)
+        self.assertEqual(snapshot(), before)
+        self.assertFalse(out.exists())
+        self.assertEqual(self.merge(dry_run=True)[0]['new_pages'], 1)
+
+    def test_other_and_same_owner_lock(self):
+        self.stage()
+        lock.operate(self.wiki, 'acquire', 'other')
+        self.assertEqual(self.merge()[1], 1)
+        self.assertEqual(state.read(self.wiki / '.kwiki/lock')['agent'], 'other')
+        lock.operate(self.wiki, 'release', 'other')
+        lock.operate(self.wiki, 'acquire', 'merge-staged')
+        self.assertEqual(self.merge()[1], 0)
+        self.assertEqual(state.read(self.wiki / '.kwiki/lock')['agent'], 'merge-staged')
+
+    def test_custom_folders(self):
+        profile = self.wiki / '.kwiki/profile.md'
+        profile.write_text(profile.read_text().replace('[entities, relations, metrics]', '[subjects, links, numbers]').replace('[open_questions]', '[questions]'))
+        self.stage({'subjects/widget.md': '- Fact [a.md | n.d.]\n', 'questions/a.md': '- OPEN: detail [a.md | n.d.]\n'})
+        result, code = self.merge()
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result['folders']['subjects']['pages'], 1)
+        self.assertTrue((self.wiki / 'questions/a.md').exists())
+
+    def test_merge_does_not_read_decisions(self):
+        self.stage()
+        decision = self.wiki / 'decisions.md'
+        decision.write_text('Leave unchanged [unknown.md | n.d.]')
+        original = Path.read_text
+        def guarded(path, *args, **kwargs):
+            if path == decision: raise AssertionError('decisions read')
+            return original(path, *args, **kwargs)
+        with patch.object(Path, 'read_text', guarded):
+            result, code = self.merge()
+        self.assertEqual(code, 0, result)
+        self.assertEqual(decision.read_text(), 'Leave unchanged [unknown.md | n.d.]')
+
+    def test_cli_selected_and_unknown_batch(self):
+        bid = self.stage()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(['--wiki', str(self.wiki), 'merge-staged', '--batch', bid]), 0)
+            self.assertEqual(main(['--wiki', str(self.wiki), 'merge-staged', '--batch', 'unknown']), 1)
+        self.assertEqual(state.read(batches.batch_path(self.wiki, bid))['status'], 'merged')
+
+    def test_dry_run_same_owner_keeps_lock_bytes(self):
+        self.stage()
+        lock.operate(self.wiki, 'acquire', 'merge-staged')
+        before = (self.wiki / '.kwiki/lock').read_bytes()
+        self.assertEqual(self.merge(dry_run=True)[1], 0)
+        self.assertEqual((self.wiki / '.kwiki/lock').read_bytes(), before)
+
+    def test_size_failure(self):
+        self.stage({'entities/widget.md': '- ' + 'x' * 2000 + ' [a.md | n.d.]\n'})
+        self.config(max_file_kb=1)
+        result, code = self.merge()
+        self.assertEqual(code, 1, result)
+        self.assertFalse((self.wiki / 'entities/widget.md').exists())
+
+    def test_decisions_optional_legacy_and_retire(self):
+        self.assertFalse((self.wiki / 'decisions.md').exists())
+        self.assertEqual(lint.check(self.wiki)['errors'], 0)
+        self.doc(); batches.ingest(self.wiki)
+        text = '# Decisions\n- Decision [missing.md | n.d.] [a.md | n.d.]\n'
+        decision = self.wiki / 'decisions.md'; decision.write_text(text)
+        index.build(self.wiki)
+        self.assertNotIn('[[decisions]]', (self.wiki / '_index.md').read_text())
+        self.assertEqual(lint.check(self.wiki), dict(errors=0, warnings=0, issues=[]))
+        self.doc().unlink(); batches.ingest(self.wiki)
+        deleted = next(b for b in batches.listing(self.wiki) if b['kind'] == 'deleted')
+        retire.retire(self.wiki, deleted['id'])
+        self.assertEqual(decision.read_text(), text)
+        decision.write_text(text + '[[missing]]\n' + 'x' * 1100)
+        self.config(max_file_kb=1)
+        self.assertEqual({i['rule'] for i in lint.check(self.wiki)['issues'] if i['path'] == 'decisions.md'}, {'a', 'c'})
+
+
 if __name__ == '__main__': unittest.main()

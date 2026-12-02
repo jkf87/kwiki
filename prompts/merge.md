@@ -1,6 +1,6 @@
 # merge — 초안을 위키 본문에 넣기
 
-먼저 `core.md` 와 `.kwiki/profile.md` 를 읽는다.
+먼저 `core.md` 와 `.kwiki/profile.md` 를 읽는다. `decisions.md` 가 있으면 함께 읽는다(`core.md` 6절). 제외한 사실은 넣지 않고, 정한 값의 옛 값은 `CONFLICT:` 로 다시 올리지 않는다.
 
 **하는 일**: extract 가 끝난 배치의 초안(`.kwiki/staging/<batch_id>/`)을 위키 본문에 넣는다. 한 번에 한 에이전트만 한다.
 

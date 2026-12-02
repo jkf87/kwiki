@@ -3,7 +3,7 @@ name: agent-memory
 description: 여러 코딩 에이전트(Claude Code, Codex, Antigravity 등)가 각자 쌓은 메모리·규칙 파일을 하나로 묶는 프로필. 에이전트끼리 다르게 기억하는 것을 드러낸다
 fact_dirs: [entities, relations, metrics]
 other_dirs: [open_questions]
-root_files: [_index.md, escalations.md, SKILL.md]
+root_files: [_index.md, escalations.md, SKILL.md, decisions.md]
 required_frontmatter: [title, type, updated]
 page_types: [project, tool, person, device, rule, decision, lesson, document, entity, relation, metric, question]
 ---

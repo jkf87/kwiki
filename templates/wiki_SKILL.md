@@ -19,6 +19,7 @@ updated: {{DATE}}
 - `entities/` — 대상 하나에 쪽 하나. 다른 표기는 frontmatter 의 `aliases` 에 있다. 이름으로 못 찾으면 `aliases` 를 검색한다.
 - `relations/` `metrics/` `open_questions/` — 원본 문서 하나에 파일 하나. 파일 이름은 문서 이름에서 온다.
 - `escalations.md` — 사람이 꼭 봐야 할 항목의 순위 목록. 맨 위가 요약이다.
+- `decisions.md`(있을 때만) — 사용자가 충돌에서 고른 값과 위키에서 뺀 사실의 기록. 답이 이 파일의 「정한 값」과 닿으면 그 값을 지금 값으로 말한다.
 - 쪽이 아주 많은 위키는 색인이 나뉜다. `_index.md` 에는 `entities/` 목록만 있고, 나머지 폴더의 목록은 `_index.md` 끝의 `## 그 밖의 색인` 이 가리키는 `_index-<폴더>.md` 에 있다.
 - 링크 `[[entities/이름]]` 은 위키 루트 기준 경로다(`.md` 생략).
 

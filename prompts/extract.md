@@ -1,6 +1,6 @@
 # extract — 배치의 문서를 읽고 초안 쓰기
 
-먼저 `core.md` 와 `.kwiki/profile.md` 를 읽는다.
+먼저 `core.md` 와 `.kwiki/profile.md` 를 읽는다. `decisions.md` 가 있으면 함께 읽는다(`core.md` 6절). 「제외한 사실」에 든 것은 초안에 쓰지 않는다.
 
 **하는 일**: `kwiki next` 가 준 배치의 문서를 끝까지 읽고, 문서가 말하는 것을 `.kwiki/staging/<batch_id>/` 아래에 위키와 같은 모양으로 적는다. 위키 본문은 건드리지 않는다(읽기는 된다). 이 단계는 배치끼리 서로 닿지 않으므로 여러 작업자가 동시에 해도 된다.
 

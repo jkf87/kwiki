@@ -3,7 +3,7 @@ name: research
 description: 논문·기술 보고서 묶음용. 주장, 방법, 데이터셋, 결과 수치, 한계, 인용 관계
 fact_dirs: [entities, relations, metrics]
 other_dirs: [open_questions]
-root_files: [_index.md, escalations.md, SKILL.md]
+root_files: [_index.md, escalations.md, SKILL.md, decisions.md]
 required_frontmatter: [title, type, updated]
 page_types: [paper, claim, method, dataset, model, benchmark, metric_definition, concept, person, organization, document, relation, metric, question]
 ---

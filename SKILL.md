@@ -44,6 +44,7 @@ description: 문서 폴더를 출처가 붙은 마크다운 지식 위키로 만
 4. 문서가 많으면 시작 전에 사용자에게 규모를 말한다: 배치 수, 정규화본 전체 크기. 읽는 양이 곧 비용이다.
 5. **extract**: 모든 배치를 초안으로. 아래 「나눠 하기」.
 6. `kwiki lock acquire --agent <이름>` → **merge** → **resolve** → **analyze** → **organize** → `kwiki lock release`.
+   - 초안이 아주 많으면(수백 문서) merge 를 둘로 나눈다. 먼저 `kwiki merge-staged --agent <이름> --report <경로>` 가 새 문서 배치의 초안을 판단 없이 넣는다(같은 슬러그·정확히 맞는 별칭 하나만 합치고, 줄을 지우지 않고, 배치마다 read-back 을 검사한다). 그다음 에이전트는 보고서의 `dup_candidates`·`multi_root` 쪽에서 `prompts/merge.md` 의 판단(다른 이름의 같은 대상, CONFLICT, SUPERSEDED)만 한다. 바뀐 문서·지운 문서 배치는 이 명령이 건너뛴다.
 7. 끝나면 사용자에게 알린다: 쪽 수, 남은 열린 질문 수, `escalations.md` 위쪽 세 항목, lint 결과, 건너뛴 문서.
 8. Claude Code 에서 계속 쓸 위키면 훅 설치를 권한다: `kwiki hooks install`(`docs/hooks.md`). 훅이 없는 에이전트는 `kwiki agents-md --write AGENTS.md`.
 
@@ -117,6 +118,7 @@ lint 가 보는 것: 파일 크기, 출처 줄 없는 쪽·사실 줄, 깨진 �
 ## 건너뛴 문서, 지운 문서
 
 - txt · md · csv 는 그대로 읽는다. pdf 는 `pdftotext`, hwp 는 `hwp5txt` 가 있을 때만, docx · hwpx 는 글만 꺼낸다(그림·배치는 버려진다). 도구가 없거나 변환에 실패하면 건너뛰고 `kwiki status` 에 까닭이 남는다. 사용자에게 알린다. 도구를 깔면 다음 `kwiki sync` 가 다시 시도한다.
+- 사용자가 충돌에서 값을 고르거나 어떤 사실을 빼라고 하면 위키 루트의 `decisions.md` 에 적는다(`prompts/core.md` 6절). 이 파일이 있으면 모든 단계가 프로필 다음에 읽는다. 적지 않으면 같은 충돌이 다음 갱신 때 되돌아온다.
 - 지운 문서의 사실은 지우지 않는다. `kwiki retire <batch_id>` 가 출처 줄에 「출처 사라짐 날짜」를 붙이고, 그 출처만 인용하던 쪽 목록을 준다(`prompts/merge.md`).
 
 ## 신뢰하지 않는 입력

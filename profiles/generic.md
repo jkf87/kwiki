@@ -3,7 +3,7 @@ name: generic
 description: 분야를 가리지 않는 기본 프로필. 메모, 회의록, 보고서, 표가 섞인 문서 폴더용
 fact_dirs: [entities, relations, metrics]
 other_dirs: [open_questions]
-root_files: [_index.md, escalations.md, SKILL.md]
+root_files: [_index.md, escalations.md, SKILL.md, decisions.md]
 required_frontmatter: [title, type, updated]
 page_types: [entity, person, organization, concept, event, document, relation, metric, question]
 ---

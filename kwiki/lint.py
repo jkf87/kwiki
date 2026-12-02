@@ -17,10 +17,12 @@ def prose(text):
 
 
 def profile(wiki):
-    return dict(DEFAULT_PROFILE, **frontmatter((wiki / '.kwiki/profile.md').read_text(encoding='utf-8')))
+    result = dict(DEFAULT_PROFILE, **frontmatter((wiki / '.kwiki/profile.md').read_text(encoding='utf-8')))
+    result['root_files'] = list(dict.fromkeys(result['root_files'] + ['decisions.md']))
+    return result
 
 
-def check(wiki, strict=False):
+def check(wiki, strict=False, exclude=()):
     cfg = state.read(wiki / '.kwiki/config.json')
     prof = profile(wiki)
     docs = state.read(wiki / '.kwiki/manifest.json', {'docs': {}})['docs']
@@ -35,6 +37,8 @@ def check(wiki, strict=False):
                            severity='warning' if warning and not strict else 'error'))
 
     for p in pages(wiki, include_indexes=True):
+        if p.relative_to(wiki).as_posix() in exclude:
+            continue
         rel = p.relative_to(wiki).as_posix()
         raw = p.read_text(encoding='utf-8')
         fm = frontmatter(raw)
@@ -42,7 +46,7 @@ def check(wiki, strict=False):
         folder = p.relative_to(wiki).parts[0]
         fact = folder in prof['fact_dirs'] and not is_index_part(p, wiki)
         text = prose(raw)
-        citations = [] if is_index_part(p, wiki) else list(CITE.finditer(LINK.sub(mask, text)))
+        citations = [] if rel == 'decisions.md' or is_index_part(p, wiki) else list(CITE.finditer(LINK.sub(mask, text)))
         if p.stat().st_size > cfg['max_file_kb'] * 1000:
             add('a', rel, '파일 크기 상한 초과')
         if fact and not citations:

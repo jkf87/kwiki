@@ -22,6 +22,8 @@ def retire(wiki, bid):
     review = []
     docs = state.read(wiki / '.kwiki/manifest.json', {'docs': {}})['docs']
     for p in pages(wiki, include_indexes=True):
+        if p == wiki / 'decisions.md':
+            continue
         text = p.read_text(encoding='utf-8')
         new = CITE.sub(replace, text)
         if new != text:

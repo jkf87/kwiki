@@ -5,7 +5,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from . import state, paths, manifest, batches, queue, lock, lint, index, retire, evalk, hooks, agents_md, slug
+from . import state, paths, manifest, batches, queue, lock, lint, index, retire, evalk, hooks, agents_md, slug, mechmerge
 
 
 def init(wiki, docs=None, profile=None, lang='ko', include=None, exclude=None, batch_docs=None, batch_kb=None):
@@ -185,6 +185,7 @@ def parser():
     s = command('lock'); s.add_argument('action', choices=['acquire', 'release', 'status']); s.add_argument('--agent', default='agent'); s.add_argument('--force', action='store_true')
     s = command('status'); s.add_argument('--json', action='store_true')
     s = command('lint'); s.add_argument('--json', action='store_true'); s.add_argument('--strict', action='store_true')
+    s = command('merge-staged'); s.add_argument('--batch', action='append'); s.add_argument('--dry-run', action='store_true'); s.add_argument('--report'); s.add_argument('--agent', default='merge-staged')
     command('index')
     s = command('eval'); s.add_argument('--questions', required=True); s.add_argument('--k', type=int, default=3); s.add_argument('--answers'); s.add_argument('--json', action='store_true'); g = s.add_mutually_exclusive_group(); g.add_argument('--prepare', action='store_true'); g.add_argument('--score', action='store_true')
     s = command('hooks'); s.add_argument('action', choices=['install', 'uninstall', 'show']); s.add_argument('--settings'); s.add_argument('--scope', choices=['project', 'user'], default='project'); s.add_argument('--events'); s.add_argument('--diff', action='store_true')
@@ -248,6 +249,10 @@ def main(argv=None):
                 result = lint.check(wiki, args.strict)
                 print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else lint.format_text(result))
                 return int(bool(result['errors']))
+            elif c == 'merge-staged':
+                result, code = mechmerge.merge(wiki, args.batch, args.dry_run, args.report, args.agent)
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+                return code
             elif c == 'index': result = {'groups': index.build(wiki)}
             elif c == 'hooks': result = hooks.settings(wiki, args.action, args.settings, args.scope, args.events, args.diff)
             elif c == 'agents-md': result = agents_md.render(wiki, args.write)
