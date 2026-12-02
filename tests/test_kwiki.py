@@ -247,10 +247,11 @@ class WikiTest(unittest.TestCase):
         real_sources = manifest.sources
         def slow_sources(cfg):
             for entry in real_sources(cfg):
-                time.sleep(.001)
+                time.sleep(.004)
                 yield entry
+        # 50개 x 4ms = 200ms 이상 걸리는 훑기에 100ms 창(마감 .15 - 여유 .05)을 준다: 시작은 하고 끝내지는 못한다.
         with patch('kwiki.manifest.sources', side_effect=slow_sources):
-            manifest.quick_hook_scan(self.wiki, time.monotonic() + .06)
+            manifest.quick_hook_scan(self.wiki, time.monotonic() + .15)
         self.assertTrue(state.read(self.wiki / '.kwiki/scan_cursor.json')['cursor'])
         hooks.run(self.wiki, 'session-start', {})
         self.assertIsNone(state.read(self.wiki / '.kwiki/scan_cursor.json')['cursor'])
